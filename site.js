@@ -463,6 +463,10 @@ class World {
       color: 0xffffff, metalness: 1, roughness: 0.062, envMapIntensity: 2.15,
       iridescence: 0.85, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 520],
     });
+    if (TIER === 'low') {
+      knotMat.envMapIntensity = 2.7;
+      knotMat.roughness = 0.1;
+    }
     this.knot = new THREE.Mesh(new THREE.TorusKnotGeometry(0.94, 0.3, CFG.knot[0], CFG.knot[1], 2, 3), knotMat);
     g.add(this.knot);
 
@@ -594,22 +598,23 @@ class World {
   buildCore() {
     const g = new THREE.Group();
     this.core = g;
-    g.position.set(0, 0, -52);
+    g.position.set(0, 0, -58);
+    g.scale.setScalar(0.5);
     this.scene.add(g);
 
     this.coreWire = new THREE.Mesh(
       new THREE.IcosahedronGeometry(2.5, 1),
-      new THREE.MeshBasicMaterial({ color: 0x8a5cff, wireframe: true, transparent: true, opacity: 0.85 })
+      new THREE.MeshBasicMaterial({ color: 0x6d3ff0, wireframe: true, transparent: true, opacity: 0.45 })
     );
     g.add(this.coreWire);
 
     this.coreInner = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1.15, 2),
-      new THREE.MeshBasicMaterial({ color: 0xe6d8ff })
+      new THREE.IcosahedronGeometry(1.0, 2),
+      new THREE.MeshBasicMaterial({ color: 0x6a3bd8, transparent: true, opacity: 1 })
     );
     g.add(this.coreInner);
 
-    this.coreHalo = this.glow(0x8f4dff, 12, 0.65);
+    this.coreHalo = this.glow(0x8f4dff, 5.5, 0.5);
     g.add(this.coreHalo);
 
     const orbit = new THREE.Mesh(
@@ -674,10 +679,10 @@ class World {
       { pos: [0.85, 0.5, 8.7], look: [0, 0, 0] },      /* 1 manifesto  */
       { pos: [0.3, 0.1, 2.4], look: [0, 0, -8] },      /* 2 caps       */
       { pos: [0, 0, -22], look: [0, 0, -34] },         /* 3 work       */
-      { pos: [0.6, 0.4, -38], look: [0, 0, -46] },     /* 4 why        */
-      { pos: [0, 0, -46.5], look: [0, 0, -52] },       /* 5 process    */
-      { pos: [1.65, 0.85, -47.8], look: [0, 0, -52] }, /* 6 sectors    */
-      { pos: [0, 0, -50.2], look: [0, 0, -52] },       /* 7 final      */
+      { pos: [0.6, 0.4, -40], look: [0, 0, -50] },     /* 4 why        */
+      { pos: [0, 0, -49], look: [0, 0, -58] },         /* 5 process    */
+      { pos: [1.2, 0.7, -50.5], look: [0, 0, -58] },   /* 6 sectors    */
+      { pos: [0, 0, -52.5], look: [0, 0, -58] },       /* 7 final      */
     ];
     this._pos = new THREE.Vector3();
     this._look = new THREE.Vector3();
@@ -794,15 +799,44 @@ class World {
     const visW = visH * (w / h);
     const dir = dirSign();
     if (w < 900) {
-      const s = Math.min(visW * 0.86, visH * 0.34) / 5.9;
-      this.hero.position.set(0, -1.95, 0);
-      this.hero.scale.setScalar(s);
+      /* centre the cluster at 76% of the viewport height with a span of ~30% of it,
+         measured in world units at the hero camera distance, so the band under the
+         copy always contains it whatever the phone's aspect ratio */
+      const halfH = Math.tan((this.camera.fov * DEG) / 2) * 7.6;
+      /* fit the cluster into the band that is actually left under the copy: the English
+         copy is taller than the Arabic, and a fixed fraction dropped the knot behind the
+         buttons and the pillar chips */
+      const copy = document.querySelector('.hero-copy');
+      const copyBottom = copy ? copy.getBoundingClientRect().bottom : innerHeight * 0.55;
+      const free = Math.max(0.15, 1 - copyBottom / innerHeight - 0.035);
+      const spanFrac = Math.min(0.30, free * 0.94);
+      const fC = Math.min(copyBottom / innerHeight + 0.035 + spanFrac / 2, 0.99 - spanFrac / 2);
+      const span = spanFrac * 2 * halfH;
+      this.hero.position.set(0, (1 - 2 * fC) * halfH, 0);
+      this.hero.scale.setScalar(span / 5.9);
       this.railX = 0.32;
+      /* the tunnel fills a phone screen: pull it in and calm it down so the copy stays readable */
+      this.tunnel.scale.setScalar(0.55);
+      this.tunnelMesh.material.opacity = 0.3;
+      this.coreHalo.scale.setScalar(4.5);
+      /* on phones the core ends up behind body copy: park it in the lower-left corner,
+         smaller and dimmer, so headings and paragraphs stay clean */
+      this.core.position.set(-1.7, -0.95, -58);
+      this.core.scale.setScalar(0.34);
+      this.coreInner.material.opacity = 0.4;
+      this.coreOrbit.material.opacity = 0.16;
     } else {
       const s = Math.min(visH * 0.8, visW * 0.42) / 5.9;
       this.hero.position.set(-dir * visW * 0.25, -0.02, 0);
       this.hero.scale.setScalar(s);
       this.railX = 1;
+      this.tunnel.scale.setScalar(1);
+      this.tunnelMesh.material.opacity = 0.85;
+      this.coreHalo.scale.setScalar(5.5);
+      this.core.position.set(0, 0, -58);
+      this.core.scale.setScalar(0.5);
+      this.coreInner.material.opacity = 1;
+      this.coreOrbit.material.opacity = 0.7;
     }
     this.makeCurves();
   }
@@ -860,7 +894,7 @@ class World {
     this.coreWire.rotation.set(time * 0.18, time * 0.24, 0);
     this.coreInner.rotation.set(-time * 0.3, time * 0.22, 0);
     this.coreInner.scale.setScalar(1 + Math.sin(time * 1.4) * 0.05);
-    this.coreHalo.scale.setScalar(12 + Math.sin(time * 0.9) * 0.6);
+    this.coreHalo.scale.setScalar(5.5 + Math.sin(time * 0.9) * 0.35);
     this.coreOrbit.rotation.z = time * 0.2;
 
     this.dust.material.uniforms.uTime.value = time;
@@ -925,7 +959,12 @@ class World {
 /* ---------------------------------------------------------- */
 /* boot the world                                              */
 /* ---------------------------------------------------------- */
-const world = new World(canvas);
+let world = { ok: false };
+try {
+  world = new World(canvas);
+} catch (e) {
+  world = { ok: false };
+}
 if (!world.ok) root.classList.add('no-webgl');
 
 /* ============================================================
