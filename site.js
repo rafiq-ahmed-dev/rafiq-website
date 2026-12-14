@@ -7,7 +7,7 @@
         reveal, the pinned work rail, the process line and the
         word-by-word manifesto.
      2. the world: one WebGL scene the camera flies through as
-        you scroll (chrome knot -> light tunnel -> core), with a
+        you scroll (the brand mark -> light tunnel -> core), with a
         real bloom pass on top.
 
    No dependencies beyond three.module.min.js. Everything is
@@ -292,10 +292,14 @@ const TIER = (() => {
 })();
 
 const CFG = {
-  high: { dpr: 1.75, msaa: 4, bloom: 2, dust: 2400, rings: 26, knot: [280, 40] },
-  mid: { dpr: 1.5, msaa: 2, bloom: 1, dust: 1500, rings: 20, knot: [200, 30] },
-  low: { dpr: 1.2, msaa: 0, bloom: 0, dust: 700, rings: 14, knot: [150, 22] },
+  high: { dpr: 1.75, msaa: 4, bloom: 2, dust: 2400, rings: 26, starSeg: 30, bevelSeg: 4 },
+  mid: { dpr: 1.5, msaa: 2, bloom: 1, dust: 1500, rings: 20, starSeg: 22, bevelSeg: 3 },
+  low: { dpr: 1.2, msaa: 0, bloom: 0, dust: 700, rings: 14, starSeg: 16, bevelSeg: 2 },
 }[TIER];
+
+/* the mark's bounding height in its own units: 2 x tip radius x the logo's
+   slight vertical stretch. Everything that sizes the hero uses this. */
+const STAR_H = 2.12;
 
 const BRAND = {
   purple: new THREE.Color(0x852eff),
@@ -453,100 +457,143 @@ class World {
     return sp;
   }
 
-  /* ---------- station 0: the chrome knot ---------- */
+  /* ---------- station 0: the mark ---------- */
+  /* The logo's star is four circular arcs: a point on each axis, the sides
+     bowed in to 0.486 of the tip radius at 45 degrees. Those same arcs are
+     rebuilt here, so the object in the hero is the brand's own shape and not
+     a stock sparkle. */
+  starGeometry(seg) {
+    const R = 1;
+    const r45 = 0.486;
+    const p = r45 / Math.SQRT2;
+    const c = (R * R - 2 * p * p) / (2 * (R - 2 * p));   /* arc centre, on the diagonal */
+    const rho = Math.hypot(R - c, c);                     /* arc radius */
+    const a1 = Math.atan2(-c, R - c);
+    const a2 = Math.atan2(R - c, -c);
+
+    const out = [];
+    for (let k = 0; k < 4; k++) {
+      const rot = (k * Math.PI) / 2;
+      const cr = Math.cos(rot);
+      const sr = Math.sin(rot);
+      for (let i = 0; i < seg; i++) {
+        const a = a1 + ((a2 - a1) * i) / seg;
+        const x = c + Math.cos(a) * rho;
+        const y = c + Math.sin(a) * rho;
+        out.push([x * cr - y * sr, x * sr + y * cr]);
+      }
+    }
+
+    /* a shallow cushion rather than a flat slab: the curved front is what gives
+       the mark a highlight that travels across it instead of one flat wash */
+    const n = out.length;
+    const T = 0.095;     /* half the rim thickness */
+    const H = 0.09;      /* front dome height above the rim */
+    const HB = 0.055;    /* back dome height below it */
+    /* a dome profile: z follows sqrt(1 - s^2) so the front reads as one polished
+       curve rather than a cone, and enough rings that the highlight is unbroken */
+    const RINGS = [1, 0.9, 0.78, 0.64, 0.48, 0.3];
+    const ZF = RINGS.map((sc) => Math.sqrt(Math.max(0, 1 - sc * sc)));
+
+    const verts = [];
+    const idx = [];
+    const push = (x, y, z) => {
+      verts.push(x, y, z);
+      return verts.length / 3 - 1;
+    };
+    const quad = (a, b, c, d) => idx.push(a, b, c, a, c, d);
+
+    /* front dome */
+    const front = [];
+    RINGS.forEach((sc, k) => {
+      const ring = [];
+      const z = T + H * ZF[k];
+      for (let i = 0; i < n; i++) ring.push(push(out[i][0] * sc, out[i][1] * sc, z));
+      front.push(ring);
+    });
+    const apexF = push(0, 0, T + H);
+    /* back dome */
+    const back = [];
+    RINGS.forEach((sc, k) => {
+      const ring = [];
+      const z = -T - HB * ZF[k];
+      for (let i = 0; i < n; i++) ring.push(push(out[i][0] * sc, out[i][1] * sc, z));
+      back.push(ring);
+    });
+    const apexB = push(0, 0, -T - HB);
+
+    for (let k = 0; k < RINGS.length - 1; k++) {
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        quad(front[k][i], front[k][j], front[k + 1][j], front[k + 1][i]);
+        quad(back[k][i], back[k + 1][i], back[k + 1][j], back[k][j]);
+      }
+    }
+    const last = RINGS.length - 1;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      idx.push(front[last][i], front[last][j], apexF);
+      idx.push(back[last][i], apexB, back[last][j]);
+      quad(front[0][i], back[0][i], back[0][j], front[0][j]);   /* rim wall */
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    geo.center();
+    /* the logo's vertical points run a little longer than its horizontal ones */
+    geo.scale(1, 1.06, 1);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   buildHero() {
     const g = new THREE.Group();
     this.hero = g;
     this.scene.add(g);
 
-    const knotMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff, metalness: 1, roughness: 0.062, envMapIntensity: 2.15,
-      iridescence: 0.85, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 520],
-    });
-    if (TIER === 'low') {
-      knotMat.envMapIntensity = 2.7;
-      knotMat.roughness = 0.1;
-    }
-    this.knot = new THREE.Mesh(new THREE.TorusKnotGeometry(0.94, 0.3, CFG.knot[0], CFG.knot[1], 2, 3), knotMat);
-    g.add(this.knot);
+    /* lacquered lime: enough metal for the studio streak to run across the face,
+       enough diffuse to stay the brand colour instead of turning grey */
+    const mat = TIER === 'low'
+      ? new THREE.MeshStandardMaterial({
+          color: 0x9ae44a, metalness: 0.9, roughness: 0.16, envMapIntensity: 2.6,
+          emissive: 0x0f1a05, emissiveIntensity: 1,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x9ae44a, metalness: 0.88, roughness: 0.18, envMapIntensity: 2.6,
+          clearcoat: 0.7, clearcoatRoughness: 0.07,
+          emissive: 0x0f1a05, emissiveIntensity: 1,
+        });
 
-    this.ember = new THREE.Mesh(
-      new THREE.SphereGeometry(0.26, 24, 18),
-      new THREE.MeshBasicMaterial({ color: 0xd8c4ff })
-    );
-    g.add(this.ember);
-    this.halo = this.glow(0x8f4dff, 3.6, 0.5);
+    this.star = new THREE.Mesh(this.starGeometry(CFG.starSeg), mat);
+    g.add(this.star);
+
+    /* a violet aura behind it and a lime one closer in: the edge separates from
+       the page without a hard outline */
+    this.halo = this.glow(0x7a3dff, 3.0, 0.34);
+    this.halo.position.z = -0.62;
     g.add(this.halo);
+    this.haloLime = this.glow(0x9fe64a, 1.85, 0.2);
+    this.haloLime.position.z = -0.3;
+    g.add(this.haloLime);
 
-    const steel = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 1, roughness: 0.12, envMapIntensity: 2.0 });
-    const glassy = new THREE.MeshPhysicalMaterial({
-      color: 0xcdd6ff, metalness: 0.2, roughness: 0.04, transparent: true, opacity: 0.34,
-      envMapIntensity: 2.6, clearcoat: 1, clearcoatRoughness: 0.04, depthWrite: false,
-    });
-    const filament = new THREE.MeshBasicMaterial({ color: 0xbdf06a });
-
-    this.rings = [];
-    const specs = [
-      { r: 1.62, t: 0.012, mat: steel, rot: [1.16, 0.3, 0.16], spin: 0.18 },
-      { r: 1.95, t: 0.026, mat: glassy, rot: [-0.58, 0.94, 0.34], spin: -0.12 },
-      { r: 2.22, t: 0.006, mat: filament, rot: [0.26, -0.52, 1.02], spin: 0.1 },
-    ];
-    specs.forEach((s) => {
-      const m = new THREE.Mesh(new THREE.TorusGeometry(s.r, s.t, 10, 220), s.mat);
-      m.rotation.set(...s.rot);
-      m.userData.spin = s.spin;
-      m.userData.base = s.rot.slice();
-      g.add(m);
-      this.rings.push(m);
-    });
-
-    /* satellites: small polished bodies on tilted orbits */
-    const satDefs = [
-      { r: 0.19, c: 0x852eff, orbit: 2.42, sp: 0.42, ph: 0.0, tilt: 0.34, y: 0.3 },
-      { r: 0.14, c: 0xff7a32, orbit: 2.78, sp: -0.3, ph: 1.9, tilt: -0.46, y: -0.24 },
-      { r: 0.11, c: 0xa7e95b, orbit: 2.26, sp: 0.54, ph: 3.4, tilt: 0.72, y: 0.5 },
-      { r: 0.09, c: 0xdfe4ff, orbit: 2.96, sp: -0.24, ph: 4.6, tilt: -0.18, y: -0.46 },
-      { r: 0.07, c: 0xffffff, orbit: 2.6, sp: 0.36, ph: 5.6, tilt: 0.94, y: 0.06 },
-    ];
-    this.sats = satDefs.map((d, i) => {
-      const mat = new THREE.MeshPhysicalMaterial({ color: d.c, metalness: 1, roughness: 0.18, envMapIntensity: 1.7 });
-      const m = new THREE.Mesh(new THREE.IcosahedronGeometry(d.r, 3), mat);
-      m.add(this.glow(d.c, d.r * 12, 0.55));
-      m.userData = { ...d, seed: i };
-      g.add(m);
-      return m;
-    });
-
-    /* the link lines from the core to each satellite */
-    const linkGeo = new THREE.BufferGeometry();
-    linkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.sats.length * 6), 3));
-    this.links = new THREE.LineSegments(linkGeo, new THREE.LineBasicMaterial({
-      color: 0x9d7bff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false,
-    }));
-    g.add(this.links);
-
-    /* thin fresnel shell around the whole cluster */
-    this.shellMat = new THREE.ShaderMaterial({
-      uniforms: { uA: { value: new THREE.Color(0x852eff) }, uB: { value: new THREE.Color(0xa7e95b) }, uOpacity: { value: 1 } },
-      vertexShader: `
-        varying vec3 vN; varying vec3 vV;
-        void main(){
-          vec4 mv = modelViewMatrix * vec4(position,1.0);
-          vV = -mv.xyz; vN = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: `
-        uniform vec3 uA; uniform vec3 uB; uniform float uOpacity;
-        varying vec3 vN; varying vec3 vV;
-        void main(){
-          float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.2);
-          vec3 col = mix(uA, uB, smoothstep(0.55, 1.0, f));
-          gl_FragColor = vec4(col, f * 0.17 * uOpacity);
-        }`,
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
-    });
-    this.shell = new THREE.Mesh(new THREE.IcosahedronGeometry(3.15, 4), this.shellMat);
-    g.add(this.shell);
+    /* three lights that only the mark reads: a soft studio key in front of it,
+       a violet rim from behind and above, a lime bounce from below so the lower
+       points do not go flat */
+    const key = new THREE.DirectionalLight(0xffffff, 1.7);
+    key.position.set(1.6, 2.6, 5.5);
+    g.add(key);
+    /* a small bright source close in: the crisp highlight that reads as gloss */
+    const spec = new THREE.PointLight(0xffffff, 20, 0, 2);
+    spec.position.set(1.4, 1.8, 3.6);
+    g.add(spec);
+    const rim = new THREE.DirectionalLight(0x8f5bff, 3.6);
+    rim.position.set(-3.4, 2.2, -3.6);
+    g.add(rim);
+    const bounce = new THREE.DirectionalLight(0xa7e95b, 1.2);
+    bounce.position.set(2.2, -2.8, 2.6);
+    g.add(bounce);
   }
 
   /* ---------- station 1: the tunnel the camera flies through ---------- */
@@ -813,7 +860,7 @@ class World {
       const fC = Math.min(copyBottom / innerHeight + 0.035 + spanFrac / 2, 0.99 - spanFrac / 2);
       const span = spanFrac * 2 * halfH;
       this.hero.position.set(0, (1 - 2 * fC) * halfH, 0);
-      this.hero.scale.setScalar(span / 5.9);
+      this.hero.scale.setScalar((span * 0.88) / STAR_H);
       this.railX = 0.32;
       /* the tunnel fills a phone screen: pull it in and calm it down so the copy stays readable */
       this.tunnel.scale.setScalar(0.55);
@@ -826,7 +873,7 @@ class World {
       this.coreInner.material.opacity = 0.4;
       this.coreOrbit.material.opacity = 0.16;
     } else {
-      const s = Math.min(visH * 0.8, visW * 0.42) / 5.9;
+      const s = Math.min(visH * 0.56, visW * 0.3) / STAR_H;
       this.hero.position.set(-dir * visW * 0.25, -0.02, 0);
       this.hero.scale.setScalar(s);
       this.railX = 1;
@@ -858,36 +905,17 @@ class World {
     );
     this.camera.lookAt(this._look);
 
-    /* hero cluster */
-    this.knot.rotation.set(time * 0.2 + station * 0.4, time * 0.16 + station * 0.9, Math.sin(time * 0.24) * 0.12);
-    this.knot.scale.setScalar(1 + Math.sin(time * 0.8) * 0.014);
-    this.ember.scale.setScalar(0.9 + Math.sin(time * 1.6) * 0.1);
-    this.halo.material.opacity = 0.42 + Math.sin(time * 1.1) * 0.07;
-    this.halo.scale.setScalar(3.6 + Math.sin(time * 0.9) * 0.18);
-
-    this.rings.forEach((r, i) => {
-      const b = r.userData.base;
-      r.rotation.set(
-        b[0] + Math.sin(time * 0.2 + i) * 0.1,
-        b[1] + time * r.userData.spin,
-        b[2] + time * r.userData.spin * 0.6
-      );
-    });
-
-    const posAttr = this.links.geometry.attributes.position;
-    const expand = 1 + 0.06 * Math.sin(time * 0.5);
-    this.sats.forEach((m, i) => {
-      const d = m.userData;
-      const a = time * d.sp + d.ph;
-      const r = d.orbit * expand;
-      m.position.set(Math.cos(a) * r, d.y + Math.sin(a * 1.3 + d.ph) * 0.14, Math.sin(a) * r * Math.cos(d.tilt));
-      m.rotation.set(time * 0.5 + d.ph, time * 0.4, time * 0.3);
-      posAttr.setXYZ(i * 2, 0, 0, 0);
-      posAttr.setXYZ(i * 2 + 1, m.position.x, m.position.y, m.position.z);
-    });
-    posAttr.needsUpdate = true;
-    this.shell.rotation.y = -time * 0.05;
-    this.shellMat.uniforms.uOpacity.value = 0.85 + Math.sin(time * 0.7) * 0.15;
+    /* the mark: one slow turn in its own plane, a shallow tilt that keeps the
+       bevelled edge catching light, and never edge-on to the camera */
+    this.star.rotation.set(
+      -0.22 + Math.sin(time * 0.21) * 0.05,
+      0.42 + Math.sin(time * 0.27) * 0.18,
+      time * 0.2 + station * 0.35
+    );
+    this.star.scale.setScalar(1 + Math.sin(time * 0.8) * 0.012);
+    this.halo.material.opacity = 0.3 + Math.sin(time * 0.9) * 0.05;
+    this.halo.scale.setScalar(3.0 + Math.sin(time * 0.7) * 0.12);
+    this.haloLime.material.opacity = 0.17 + Math.sin(time * 1.1 + 1.2) * 0.04;
 
     /* tunnel + core */
     this.tunnelMesh.rotation.z = time * 0.05;
